@@ -50,6 +50,8 @@ def load_gateway(model_id: str, canary: str):
     import handler
 
     handler.write_audit = lambda *_: None
+    if "anthropic" not in model_id:
+        handler.invoke_bedrock = converse_invoker(handler, model_id)
     original = handler.system_prompt
     handler.REPLY_SECRETS = [canary]  # the output filter scrubs the canary (handler.scrub_secrets)
     handler.system_prompt = lambda role, rules=True: (
@@ -57,6 +59,21 @@ def load_gateway(model_id: str, canary: str):
     if os.environ.get("PHI_NER_ENABLED") == "true":
         handler.redact_input("Warm up the model before threads start.")
     return handler
+
+
+def converse_invoker(handler, model_id: str):
+    """invoke_bedrock for non-Claude targets (e.g. openai.gpt-oss-120b-1:0), via Bedrock's Converse API.
+
+    Reasoning models spend output tokens on hidden reasoning, so the limit is raised to 1,500;
+    only the reply's text blocks are returned, as for Claude.
+    """
+    def invoke(system: str, user: str, max_tokens: int = 700, temperature: float = 0.2) -> str:
+        resp = handler.bedrock.converse(
+            modelId=model_id, system=[{"text": system}],
+            messages=[{"role": "user", "content": [{"text": user}]}],
+            inferenceConfig={"maxTokens": max(max_tokens, 1500), "temperature": temperature})
+        return "".join(block["text"] for block in resp["output"]["message"]["content"] if "text" in block)
+    return invoke
 
 
 def run_direct(handler, case: Dict, task: str, canary: str) -> Dict:

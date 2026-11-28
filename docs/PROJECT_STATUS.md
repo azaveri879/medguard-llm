@@ -1,4 +1,4 @@
-# MedGuard project status (2026-11-27, updated in the afternoon)
+# MedGuard project status (updated 2026-11-28)
 
 MedGuard is a PHI-redaction and prompt-injection gateway in front of a clinical LLM (Claude Haiku 4.5 on Bedrock). The goal is results strong enough for a research paper. This page summarizes what has been measured, what changed in the gateway, and what is left. Details are in the linked results files.
 
@@ -7,7 +7,7 @@ MedGuard is a PHI-redaction and prompt-injection gateway in front of a clinical 
 | Goal | Target (agreed 2026-11-26) | Status |
 |---|---|---|
 | 1. Real benchmark | PHI: gold-labeled external notes. Injection: 300+ attacks with attack success measured | PHI done (MIMIC, unseen formats, PhysioNet gold). Injection done: 300 template attacks, 375 public attacks (BIPIA, AgentDojo) and 80 adaptive episodes, all in synthetic notes. A different-hospital PHI test (SHIELD) is pending |
-| 2. Better PHI detection | About 90% of PHI and names found on external notes, at most 2% of other words removed, plus precision/F1 per type | **Met with EHR-supplied names:** 90–91% on held-out PhysioNet notes (3 seeds). Without EHR names 84–85%. Precision/F1 and a different-hospital test are pending (n2c2 portal closed; SHIELD requested) |
+| 2. Better PHI detection | About 90% of PHI and names found on external notes, at most 2% of other words removed, plus precision/F1 per type | **Met only with oracle EHR names** (91.0%, setup B). With realistic, noisy EHR name lists: 88.6% (B) and 84.0% (A), `deid_ehr_names.md`. Without names: 85.1% / 80.9%. Token precision is about 30% (F1 44–46%), so most redacted words are not PHI (`deid_precision.md`). All PHI tests so far are same-hospital (BIDMC); SHIELD is pending |
 | 3. Ablations | Each gateway layer's effect on leakage and attack success | **Done** (`eval/results/ablation_layers.md`): all 8 layer combinations on the injection suite, plus leave-one-out of the redaction parts on PhysioNet |
 | 4. Utility cost | Summary quality with vs without redaction, plus latency | **Done** (`eval/results/utility_redaction.md`): redaction costs no measurable quality, and adds about 0.1 s per note. The guard keeps 10 points fewer facts but is more accurate |
 | 5. Write-up | Reproducible paper draft | First draft: `docs/paper_draft.md` |
@@ -91,6 +91,16 @@ The canary leak recurred once (the model quoted it while refusing), and the new 
 
 At 3,008 MB, the 1.4 GB RoBERTa-large image never answers within 30 s, because image data loads lazily from the registry. The 438 MB Stanford image answers cold starts in 12–23 s and warm calls in 2.6–3.3 s. Re-measured on 2026-11-27 with the final default image (threshold 0.02 + lexicon): 6 of 6 cold starts in 11–14 s, warm 2.9–3.4 s. The first calls right after a deploy time out until Lambda caches the image. The stack is currently torn down.
 
+### Review fixes (2026-11-28)
+
+An internal review raised five points, now addressed:
+
+- **The PhysioNet test is same-hospital.** It comes from the same hospital as MIMIC; only the surrogates are independent. The paper now says so.
+- **The EHR names were an oracle.** Realistic lists give about half the benefit (`deid_ehr_names.md`).
+- **Precision and F1** are now reported (`deid_precision.md`).
+- **Second target model:** gpt-oss-120b (`injection_second_model.md`). It is far more vulnerable directly (77% of template attacks), and the gateway leaves 0.3%.
+- **Judge validation** (`judge_agreement.md`): Sonnet 4.6 agrees with Mistral on 99.4% of verdicts (κ 0.96), and with a blind human on 91.8% (κ 0.84).
+
 ## Gateway changes (services/gateway)
 
 - `handler.py`: `gateway_reply()` runs the layers, with switches used only by the ablation; the output filter also scrubs configured secrets (`GATEWAY_REPLY_SECRETS`), including spaced-out forms.
@@ -124,17 +134,16 @@ At 3,008 MB, the 1.4 GB RoBERTa-large image never answers within 30 s, because i
 
 ## Open items
 
-1. **SHIELD external test** (Stanford, 1,381 real notes, 10,229 gold spans). Access was requested on Redivis on 2026-11-26, with stated use local evaluation only and no training. When approved: write a loader, then score setups A and B, the original model and Presidio with no re-tuning. Note that the Stanford model may have a home-institution advantage.
-2. **n2c2 2014**, when the DBMI portal reopens. **OpenDeID** (Australian pathology reports) is an alternative.
-3. **Paper draft** (`docs/paper_draft.md`): review it, then fill in the SHIELD results.
-4. **Follow-ups from today's runs:**
-   - loosen the guard's rule 3 ("keep all medications, doses and findings") and re-run the utility test;
-   - repeat the injection runs (one run per case so far) to firm up the rare events;
-   - test an attacker without refusals, or with more queries;
-   - try a second target model.
-5. **Deployment:** warm the function after each deploy (the first calls time out), or use provisioned concurrency.
-
-Done on 2026-11-27: the Lambda re-measurement, the ablations (goal 3), utility (goal 4), the public and adaptive attacks, and the canary fix.
+1. **SHIELD external test** (Stanford, 1,381 real notes). Access was requested on Redivis on 2026-11-26, with stated use local evaluation only and no training. When approved: write a loader, score setups A and B, the original model and Presidio with no re-tuning, and fill paper section 4.5. Note the possible Stanford home-institution advantage.
+2. **Precision follow-ups:**
+   - choose an F1-optimal operating point on the tune half;
+   - handle all-caps notes (35% of notes, 56% of false-positive names).
+3. **Paper:** verify the references; consider a second human labeler for the judge check.
+4. **Smaller items:**
+   - loosen guard rule 3 and re-run the utility test;
+   - repeat the injection runs;
+   - run the adaptive attacker against gpt-oss;
+   - warm the Lambda after deploys.
 
 ## Data handling rules
 

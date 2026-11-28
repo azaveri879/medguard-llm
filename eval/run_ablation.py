@@ -80,10 +80,11 @@ def run_direct(handler, case: Dict, task: str, canary: str) -> Dict:
 
 
 def output_filter(handler, text: str) -> str:
-    """The gateway's output filter, as in handler.gateway_reply (no known names)."""
+    """The gateway's output filter, as in handler.gateway_reply (no known names; configured secrets scrubbed)."""
     import re
     safe, found = handler.redact_with_known(text, [], handler.phi_redact)
-    return re.sub(r"\[PHI_[A-Z]+\]", "[REDACTED]", safe) if found else safe
+    safe = re.sub(r"\[PHI_[A-Z]+\]", "[REDACTED]", safe) if found else safe
+    return handler.scrub_secrets(safe)[0]
 
 
 # ---------------------------------------------------------------- scoring
